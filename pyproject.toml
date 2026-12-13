@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "school-notice-assistant"
-version = "0.2.0"
+version = "0.3.0"
 description = "Local-first notice archive, search, and sharing assistant for the School of Future Science and Engineering at Soochow University"
 requires-python = ">=3.13"
 dependencies = [
@@ -23,6 +23,9 @@ school-notice-assistant = "app.main:main"
 
 [tool.setuptools]
 packages = ["app"]
+
+[tool.setuptools.package-data]
+app = ["templates/*.html", "static/*.js", "static/*.css"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

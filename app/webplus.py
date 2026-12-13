@@ -116,6 +116,17 @@ def extract_article_id(url: str) -> str:
 # List parsing
 # ---------------------------------------------------------------------------
 
+def _complete_title(preferred: str, alternative: str) -> str:
+    """Use a longer version of the same title, not an unrelated heading."""
+    if not preferred:
+        return alternative
+    stem = re.sub(r'(?:…+|\.{3,})$', '', preferred).strip()
+    if stem and alternative.startswith(stem) and len(alternative) > len(stem):
+        if not alternative.endswith(('…', '...')) or preferred.endswith(('…', '...')):
+            return alternative
+    return preferred
+
+
 def parse_list(html: str, source: SourceConfig) -> list[ListEntry]:
     """Parse a list page and return ListEntry objects.
 
@@ -138,12 +149,11 @@ def parse_list(html: str, source: SourceConfig) -> list[ListEntry]:
         if pub_date is None:
             continue
 
-        title = (link_tag.get("title") or link_tag.get_text(" ", strip=True) or "").strip()
-        title = re.sub(r"\s*\d{4}[-/]\d{1,2}[-/]\d{1,2}\s*$", "", title).strip()
-        title = re.sub(r"\s+", " ", title)
-        if not title:
-            # try title attribute
-            title = (link_tag.get("title") or "").strip()
+        hint = (link_tag.get('title') or '').strip()
+        visible = link_tag.get_text(' ', strip=True)
+        if date_text and visible.endswith(date_text) and visible != date_text:
+            visible = visible[:-len(date_text)].strip()
+        title = re.sub(r'\s+', ' ', _complete_title(hint, visible))
         if not title:
             continue
 
@@ -287,8 +297,19 @@ def parse_detail(html: str, source: SourceConfig, entry: ListEntry) -> NoticeDoc
             if href.lower().startswith("javascript:"):
                 t.decompose()
 
-    # Title extraction
-    title = _extract_title(body) or entry.title
+    # WebPlus often puts the article heading outside the body. A section
+    # heading inside the article must not replace the official title.
+    heading = soup.select_one('.arti_title, .article-title, .article_title, .wp_article_title')
+    first = body.find(True)
+    if not heading and first and first.name == 'h1':
+        heading = first
+    title = _complete_title(heading.get_text(strip=True) if heading else '', entry.title)
+    for candidate in (soup.find('h1'), soup.title):
+        if candidate and title.endswith(('…', '...')):
+            title = _complete_title(title, candidate.get_text(strip=True))
+    inner = _extract_title(body)
+    if inner:
+        title = _complete_title(title, inner)
 
     # Attachment extraction (before sanitising, to see all links)
     attachment_names = _extract_attachments(body, source.base_url)

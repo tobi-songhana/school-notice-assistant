@@ -6,20 +6,13 @@ import threading
 from datetime import datetime, timezone
 from typing import Any
 
-from .ai_client import AIError, InvalidAIResponse
+from .ai_client import (AIError, AuthenticationError, InvalidAIResponse, ModelNotFoundError,
+                        NetworkAIError, QuotaError, RateLimitError)
 from .models import AIEnrichment, AIStatus
 
-SHARE_MIN_CHARS = 4
-SHARE_MAX_CHARS = 40
+from .snippets import SHARE_TEMPORAL_RE, complete_text, usable_share_summary
+
 _SHARE_LABEL_RE = re.compile(r'^\s*(?:\u6458\u8981|\u603b\u7ed3|\u6982\u8981|\u6982\u8ff0|\u7b80\u4ecb)\s*[:\uff1a]\s*')
-_SHARE_TEMPORAL_RE = re.compile(
-    r'(?:20\d{2}\s*年\s*)?\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号]?)?'
-    r'|(?:\d{1,2}\s*[日号]\s*(?:至|到|—|－|-)\s*\d{1,2}\s*[日号]?)'
-    r'|(?:\d{1,2}\s*[日号])'
-    r'|(?:\d{1,2}\s*[:：]\s*\d{2})'
-    r'|(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2})'
-    r'|(?:截止(?:时间|日期)?|截至)'
-)
 
 
 class EnrichmentQueue:
@@ -81,26 +74,23 @@ class EnrichmentQueue:
     @classmethod
     def _normalize_share_summary(cls, text: Any) -> str:
         """Single-line, label-stripped, whitespace-collapsed summary."""
-        if text is None:
+        if not isinstance(text, str):
             return ''
-        cleaned = cls._strip_share_labels(str(text))
-        cleaned = re.sub(r'\s+', '', cleaned)
-        return cleaned.strip(' \t\r\n“”‘’\"\'【】')
-
-    @staticmethod
-    def _share_summary_in_range(text: str) -> bool:
-        return SHARE_MIN_CHARS <= len(text) <= SHARE_MAX_CHARS
-
-    @classmethod
-    def _share_summary_acceptable(cls, text: str) -> bool:
-        """Accept a concise topic summary only when it contains no time facts."""
-        return cls._share_summary_in_range(text) and not _SHARE_TEMPORAL_RE.search(text)
+        cleaned = ' '.join(cls._strip_share_labels(text).split())
+        for pair in ('“”', '‘’', '""', "''", '【】'):
+            if cleaned.startswith(pair[0]) and cleaned.endswith(pair[1]):
+                return cleaned[1:-1].strip()
+        return cleaned
 
     @classmethod
     def _sanitize_share_summary(cls, text: Any) -> str:
         """Remove time details while keeping the model's topic description."""
         cleaned = cls._normalize_share_summary(text)
-        cleaned = _SHARE_TEMPORAL_RE.sub('', cleaned)
+        if not complete_text(cleaned):
+            return ''
+        if not SHARE_TEMPORAL_RE.search(cleaned):
+            return cleaned.strip('。 ')
+        cleaned = SHARE_TEMPORAL_RE.sub('', cleaned)
         cleaned = re.sub(
             r'(?:具体)?时间(?:为|是|：|:)?|'
             r'截止(?:时间|日期)?(?:为|至|到|：|:)?|截至',
@@ -215,6 +205,34 @@ class EnrichmentQueue:
                 with self._lock:
                     self._notice_locks.pop(notice_id, None)
 
+    @staticmethod
+    def _summary_failure(exc: Exception) -> tuple[str, bool]:
+        # Only return fixed categories and numeric codes, never arbitrary upstream text.
+        message = str(exc)
+        status = re.search(r' (\d{3})$', message)
+        suffix = f' (HTTP {status[1]})' if status else ''
+        if isinstance(exc, AuthenticationError):
+            return '鉴权失败，请检查摘要 Key 或权限' + suffix, True
+        if isinstance(exc, ModelNotFoundError):
+            return '模型或地址不存在' + suffix, True
+        if isinstance(exc, QuotaError):
+            if 'Token Plan' in message and '2056' in message:
+                return 'MiniMax Token Plan 用量已达上限（2056）', True
+            return '配额不足' + suffix, True
+        if isinstance(exc, RateLimitError):
+            return '请求限流' + suffix, True
+        if isinstance(exc, NetworkAIError):
+            return '网络或超时', False
+        if isinstance(exc, InvalidAIResponse):
+            return ('输出达到 token 上限' if 'token' in message else '模型响应不完整或格式错误'), False
+        if isinstance(exc, AIError):
+            if re.fullmatch(r'平台拒绝请求，业务码 (?:\d{1,8}|未知)', message):
+                return message, True
+            if status:
+                return ('请求参数错误' if status[1] in ('400', '422') else '服务请求失败') + suffix, False
+            return '模型服务异常', False
+        return '本地处理异常：' + type(exc).__name__, False
+
     def summarize_share(self, notice_id: int) -> dict[str, Any]:
         """Return a concise, topic-only single-line share summary for one notice.
 
@@ -243,20 +261,16 @@ class EnrichmentQueue:
                     }
 
                 cached = self._normalize_share_summary(notice.get('share_summary') or '')
-                if self._share_summary_acceptable(cached):
+                title = notice.get('official_title') or ''
+                if usable_share_summary(cached, title):
                     return {
                         'status': 'ready', 'notice': notice,
                         'summary': cached, 'cached': True, 'origin': 'cache',
                     }
-                if cached:
-                    # Derived caches from an older policy must never remain
-                    # visible to bulk sharing when regeneration fails.
-                    self.database.update_share_summary(notice_id, '')
-                    notice = self.database.get_notice(notice_id) or notice
-
+                # Keep the old row intact until a replacement passes validation.
                 for field in ('short_title', 'summary'):
                     existing = self._normalize_share_summary(notice.get(field) or '')
-                    if self._share_summary_acceptable(existing):
+                    if usable_share_summary(existing, title):
                         self.database.update_share_summary(notice_id, existing)
                         refreshed = self.database.get_notice(notice_id) or notice
                         return {
@@ -282,25 +296,16 @@ class EnrichmentQueue:
                         notice.get('official_title', ''),
                         notice.get('body_text', ''),
                     )
-                except AIError as exc:
-                    return {
-                        'status': 'failed', 'notice': notice,
-                        'summary': '', 'cached': False,
-                        'message': self._safe_error(
-                            exc, notice, getattr(config, 'summary_api_key', None)
-                        ),
-                    }
                 except Exception as exc:
+                    reason, stop = self._summary_failure(exc)
                     return {
                         'status': 'failed', 'notice': notice,
                         'summary': '', 'cached': False,
-                        'message': self._safe_error(
-                            exc, notice, getattr(config, 'summary_api_key', None)
-                        ),
+                        'message': reason, 'stop_batch': stop,
                     }
 
                 normalized = self._sanitize_share_summary(raw)
-                if not self._share_summary_acceptable(normalized):
+                if not usable_share_summary(normalized, title):
                     return {
                         'status': 'failed', 'notice': notice,
                         'summary': '', 'cached': False,
@@ -364,8 +369,9 @@ class EnrichmentQueue:
             )
             notices = [
                 notice for notice in list_candidates()
-                if not self._share_summary_acceptable(
-                    self._normalize_share_summary(notice.get("share_summary") or "")
+                if not usable_share_summary(
+                    self._normalize_share_summary(notice.get("share_summary") or ""),
+                    notice.get('official_title') or '',
                 )
             ]
             progress = {
@@ -391,19 +397,14 @@ class EnrichmentQueue:
                         progress["generated"] += 1
                 else:
                     progress["failed"] += 1
-                    message = str(result.get("message") or "")
-                    if "日期时间" in message or "过短" in message or "过长" in message:
-                        reason = "内容格式"
-                    elif "限流" in message or "429" in message or "配额" in message:
-                        reason = "限流或配额"
-                    elif "网络" in message or "timeout" in message.lower():
-                        reason = "网络或超时"
-                    elif "响应" in message or "InvalidAIResponse" in message:
-                        reason = "模型响应"
-                    else:
-                        reason = "接口错误"
-                    reasons = progress["failure_reasons"]
-                    reasons[reason] = int(reasons.get(reason, 0)) + 1
+                    reason = result.get('message') or '公告不存在或保存失败'
+                    reasons = progress['failure_reasons']
+                    reasons[reason] = reasons.get(reason, 0) + 1
+                    if result.get('stop_batch'):
+                        remaining = progress['total'] - progress['processed']
+                        progress.update(status='partial' if progress['processed'] > progress['failed'] else 'failed',
+                                        message=f'摘要任务已停止，剩余 {remaining} 条未尝试', current_title='')
+                        break
                 with self._lock:
                     self._summary_progress = dict(progress)
             else:

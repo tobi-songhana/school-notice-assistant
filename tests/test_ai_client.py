@@ -22,13 +22,13 @@ class TestFilterSensitiveText(unittest.TestCase):
         self.assertEqual(filter_sensitive_text('学号 12345678'), '学号 [已隐藏]')
     
     def test_student_id_10_digits(self):
-        self.assertEqual(filter_sensitive_text('学号 1234567890'), '学号 [已隐藏]')
+        self.assertEqual(filter_sensitive_text('学号 ' + '1' * 10), '学号 [已隐藏]')
     
     def test_id_card_18_digits(self):
-        self.assertEqual(filter_sensitive_text('身份证 123456789012345678'), '身份证 [已隐藏]')
+        self.assertEqual(filter_sensitive_text('身份证 ' + '2' * 18), '身份证 [已隐藏]')
     
     def test_mixed_content(self):
-        result = filter_sensitive_text('学生 12345678 身份证 123456789012345678')
+        result = filter_sensitive_text('学生 12345678 身份证 ' + '2' * 18)
         self.assertEqual(result, '学生 [已隐藏] 身份证 [已隐藏]')
     
     def test_no_sensitive(self):
@@ -60,6 +60,34 @@ class TestFakeTransport(unittest.TestCase):
         self.mock_session = Mock()
         self.client = AIClient(self.config, session=self.mock_session)
     
+    def test_complete_notice_and_long_title_are_not_cut(self):
+        title = '联合学院' * 23 + '本科生报名通知'
+        body = '首段说明' + '注意事项。' * 2400 + '文末补充材料'
+        reply = Mock(status_code=200)
+        reply.json.return_value = {'choices': [{'message': {'content': '{"summary":"本科生项目报名"}'}}]}
+        self.mock_session.request.return_value = reply
+        assert self.client.enrich(title, body)['short_title'] == title
+        self.config.summary_model = 'MiniMax-M3.1-Flash'
+        assert self.client.summarize_share(title, body) == '本科生项目报名'
+        for call in self.mock_session.request.call_args_list:
+            prompt = call.kwargs['json']['messages'][0]['content']
+            assert title in prompt and body in prompt
+        payload = self.mock_session.request.call_args.kwargs['json']
+        assert payload['thinking'] == {'type': 'adaptive'}
+        assert payload['reasoning_split'] is True
+        assert payload['max_completion_tokens'] >= 2048
+
+    def test_share_output_limits_and_broken_json_never_succeed(self):
+        for reason, content in [('max_tokens', '选课安排通知'), ('LENGTH', '选课安排通知'),
+                                ('max_completion_tokens', '选课安排通知'), ('stop', '{"summary":"选课安排'),
+                                ('stop', '{"summary":null}'), ('stop', '{"summary":"选课安排……"}'),
+                                ('stop', '{"partial":{"summary":"选课安排"}')]:
+            reply = Mock(status_code=200)
+            reply.json.return_value = {'choices': [{'finish_reason': reason, 'message': {'content': content}}]}
+            self.mock_session.request.return_value = reply
+            with self.assertRaises(InvalidAIResponse):
+                AIClient(self.config, session=self.mock_session).summarize_share('标题', '正文')
+
     def test_chat_fake_response(self):
         """Fake 聊天响应。"""
         fake_response = Mock()
@@ -119,10 +147,45 @@ class TestFakeTransport(unittest.TestCase):
         assert 'response_format' not in payload
         assert payload['max_completion_tokens'] == 256
 
+    def test_deepseek_flash_summary_has_room_for_reasoning_and_final_json(self):
+        self.config.summary_model = 'deepseek-v4.1-flash'
+        reply = Mock(status_code=200)
+        reply.json.return_value = {'choices': [{'finish_reason': 'stop', 'message': {
+            'reasoning_content': 'ignored', 'content': '{"summary":"本科生创新项目结题验收"}'}}]}
+        self.mock_session.request.return_value = reply
+        assert self.client.summarize_share('标题', '正文') == '本科生创新项目结题验收'
+        payload = self.mock_session.request.call_args.kwargs['json']
+        assert payload['max_completion_tokens'] == 2048
+        assert 'thinking' not in payload
+
+    def test_minimax_token_plan_exhaustion_is_not_temporary_throttling(self):
+        self.config.summary_model = 'MiniMax-M3.1-Flash'
+        self.mock_session.request.return_value = Mock(
+            status_code=429, text='已达到 Token Plan 用量上限 (2056)')
+        with self.assertRaisesRegex(QuotaError, 'Token Plan.*2056'):
+            self.client.summarize_share('标题', '正文')
+        assert self.mock_session.request.call_count == 1
+
+    def test_summary_parameter_fallback_and_embedded_error(self):
+        self.config.summary_model = 'MiniMax-M3.1-Flash'
+        rejected = Mock(status_code=400, text='unsupported parameter: thinking')
+        valid = Mock(status_code=200)
+        valid.json.return_value = {'choices': [{'message': {'content': '本科生选课安排'}}]}
+        self.mock_session.request.side_effect = [rejected, valid]
+        assert self.client.summarize_share('标题', '正文') == '本科生选课安排'
+        first, second = self.mock_session.request.call_args_list
+        assert 'thinking' in first.kwargs['json'] and 'thinking' not in second.kwargs['json']
+        valid.json.return_value = {'base_resp': {'status_code': 2013, 'status_msg': 'SECRET'}}
+        self.mock_session.request.side_effect = [valid]
+        with self.assertRaisesRegex(AIError, '业务码 2013$'):
+            self.client.test_connection('summary')
+
     def test_summary_connection_disables_minimax_m3_thinking(self):
         self.config.summary_url = 'https://api.minimaxi.com'
         self.config.summary_model = 'MiniMax-M3'
-        self.mock_session.request.return_value = Mock(status_code=200)
+        reply = Mock(status_code=200)
+        reply.json.return_value = {'choices': [{'message': {'content': 'pong'}}]}
+        self.mock_session.request.return_value = reply
 
         assert self.client.test_connection('summary') == 'OK'
         payload = self.mock_session.request.call_args.kwargs['json']

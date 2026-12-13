@@ -80,6 +80,7 @@ class Context:
     def __init__(self, *, waiting=False):
         self.page = Page(self, waiting=waiting)
 
+    def route(self, pattern, handler): self.handler = handler
     def new_page(self): return self.page
     def cookies(self): return [cookie()]
 
@@ -158,12 +159,42 @@ def test_expired_and_lookalike_domain_cookies_are_not_copied():
     assert not session.items
 
 
-def test_shutdown_cancels_login_and_closes_browser():
+def test_shutdown_before_login_never_opens_browser():
     manager, _context, browser, session = login_manager()
     manager.cancel_login()
+    manager._playwright_factory = lambda: pytest.fail('cancelled before browser launch')
+    with pytest.raises(JWCAuthCancelled):
+        manager.login(TARGET)
+    assert session.called == 0
+
+
+def test_shutdown_during_login_closes_browser():
+    manager, context, browser, session = login_manager()
+    context.page.goto = lambda *args, **kwargs: manager.cancel_login()
     with pytest.raises(JWCAuthCancelled):
         manager.login(TARGET)
     assert browser.closed and session.called == 0
+
+
+def test_headless_driver_failure_uses_unrestricted_manual_window(tmp_path, monkeypatch):
+    from app.jwc_auth import JwcStore
+    manager, context, browser, session = login_manager()
+    manager.store = JwcStore(tmp_path)
+    monkeypatch.setattr(manager.store._crypto, '_try_dpapi_encrypt', lambda raw: raw[::-1])
+    monkeypatch.setattr(manager.store._crypto, '_try_dpapi_decrypt', lambda raw: raw[::-1])
+    manager.store.save('student', 'secret')
+    launches = []
+    def launch(**kwargs):
+        launches.append(kwargs['headless'])
+        if kwargs['headless']:
+            raise RuntimeError('unsupported')
+        return browser
+    driver = Playwright(browser)
+    driver.chromium.launch = launch
+    manager._playwright_factory = lambda: driver
+    assert manager.login(TARGET)
+    assert launches == [True, False] and not hasattr(context, 'handler')
+    assert session.called == 1 and browser.closed
 
 
 def test_concurrent_login_is_rejected():

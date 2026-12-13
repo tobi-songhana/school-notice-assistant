@@ -189,6 +189,19 @@ class TestParseList(unittest.TestCase):
 
 class TestParseDetail(unittest.TestCase):
 
+    def test_official_title_outside_body_beats_subheading(self):
+        from dataclasses import replace
+        entry = replace(_sample_entry(), title='关于组织开展春季…')
+        html = ('<h1 class="arti_title">关于组织开展春季学期创新项目申报的通知</h1>'
+                '<div class="wp_articlecontent"><h2>一、申报条件</h2><p>正文</p></div>')
+        doc = parse_detail(html, _sample_source(), entry)
+        self.assertEqual(doc.official_title, '关于组织开展春季学期创新项目申报的通知')
+
+    def test_truncated_attribute_does_not_hide_longer_text(self):
+        html = ('<li><span class="date">2025-01-01</span>'
+                '<a href="/art_001_100.htm" title="关于延期...">关于延期提交申请的通知</a></li>')
+        self.assertEqual(parse_list(html, _sample_source())[0].title, '关于延期提交申请的通知')
+
     def test_parse_real_fixture(self):
         src = _sample_source()
         entry = _sample_entry()

@@ -1,4 +1,5 @@
 @echo off
+chcp 65001 >nul
 setlocal enabledelayedexpansion
 
 REM School Notice Assistant - first-time install.
@@ -47,13 +48,9 @@ if errorlevel 1 (
 )
 
 :venv_ready
-REM ---- Step 3: install project + dev deps ----
-echo Upgrading pip ...
-call ".venv\Scripts\python.exe" -m pip install --upgrade pip
-if errorlevel 1 goto :pip_failed
-
-echo Installing project + dev dependencies (first run may take a minute) ...
-call ".venv\Scripts\python.exe" -m pip install -e ".[dev]"
+REM ---- Step 3: install runtime dependencies only ----
+echo Installing project dependencies (first run may take a minute) ...
+call ".venv\Scripts\python.exe" -m pip install -e .
 if errorlevel 1 goto :pip_failed
 
 echo.

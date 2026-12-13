@@ -1,3 +1,25 @@
+const themeButton = document.querySelector('#themeToggle');
+if (themeButton) {
+  const applyTheme = (theme) => {
+    document.documentElement.dataset.theme = theme;
+    themeButton.title = theme === 'night' ? '切换到日间模式' : '切换到夜间模式';
+    themeButton.setAttribute('aria-label', themeButton.title);
+  };
+  applyTheme(document.documentElement.dataset.theme);
+  themeButton.addEventListener('click', () => {
+    const next = document.documentElement.dataset.theme === 'night' ? 'day' : 'night';
+    applyTheme(next);
+    themeButton.classList.remove('is-switching');
+    void themeButton.offsetWidth;
+    themeButton.classList.add('is-switching');
+    setTimeout(() => themeButton.classList.remove('is-switching'), 650);
+    try { localStorage.setItem('campus-theme', next); } catch {}
+  });
+  window.addEventListener('storage', (event) => {
+    if (event.key === 'campus-theme' && ['day', 'night'].includes(event.newValue)) applyTheme(event.newValue);
+  });
+}
+
 // Shared helpers ------------------------------------------------------------
 
 const toast = (message) => {
@@ -5,7 +27,11 @@ const toast = (message) => {
   if (!el) return;
   el.textContent = String(message);
   el.hidden = false;
-  setTimeout(() => { el.hidden = true; }, 2600);
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  clearTimeout(el._hideTimer);
+  el._hideTimer = setTimeout(() => { el.hidden = true; }, 2600);
 };
 
 const jsonFetch = async (url, options = {}) => {
@@ -92,17 +118,26 @@ document.querySelector('#retryExit')?.addEventListener('click', requestProgramEx
 // Global delegated handlers ------------------------------------------------
 
 document.addEventListener('click', async (event) => {
+  const pressed = event.target.closest('.primary, .secondary, .source-select-button, .notice-load-more, .source-option, .source-pill, .theme-toggle');
+  if (pressed && !pressed.disabled) {
+    const box = pressed.getBoundingClientRect();
+    const ripple = document.createElement('span');
+    ripple.className = 'ripple';
+    ripple.setAttribute('aria-hidden', 'true');
+    ripple.style.setProperty('--x', `${event.clientX - box.left}px`);
+    ripple.style.setProperty('--y', `${event.clientY - box.top}px`);
+    ripple.style.setProperty('--r', `${Math.max(box.width, box.height) * 2.2}px`);
+    pressed.appendChild(ripple);
+    setTimeout(() => ripple.remove(), 650);
+  }
   const copy = event.target.closest('[data-copy]');
   if (copy) {
     await navigator.clipboard.writeText(copy.dataset.copy);
+    copy.classList.remove('is-copied');
+    void copy.offsetWidth;
+    copy.classList.add('is-copied');
+    setTimeout(() => copy.classList.remove('is-copied'), 900);
     toast('已复制');
-  }
-  const toggle = event.target.closest('[data-toggle-secret]');
-  if (toggle) {
-    const input = document.querySelector(toggle.dataset.toggleSecret || '#chatApiKey');
-    if (!input) return;
-    input.type = input.type === 'password' ? 'text' : 'password';
-    toggle.textContent = input.type === 'password' ? '显示' : '隐藏';
   }
   if (event.target.closest('[data-exit]')) {
     if (confirm('退出后正在进行的同步会被取消。确定退出吗？')) {
@@ -125,6 +160,7 @@ const syncSources = document.querySelector('#syncSources');
 let syncPollTimer = null;
 let lastSyncRunning = null;
 let reloadScheduled = false;
+let awaitingSummaries = false;
 const syncEventRows = new Map();
 const syncEventTimes = new Map();
 
@@ -339,7 +375,11 @@ const pollStatus = async () => {
     renderProgress(status.progress || {});
     renderSummaryJob(status.summary_job || {});
     lastSyncRunning = Boolean(status.running);
-    if (wasRunning && !status.running && status.status === 'completed' && !reloadScheduled) {
+    const job = status.summary_job;
+    if (job?.running) awaitingSummaries = true;
+    const summariesReady = awaitingSummaries && job && !job.running && (job.generated > 0 || job.reused > 0);
+    const syncReady = wasRunning && !status.running && status.status === 'completed';
+    if ((syncReady || summariesReady) && !reloadScheduled && !document.querySelector('dialog[open]')) {
       reloadScheduled = true;
       location.reload();
       return;
@@ -386,6 +426,7 @@ if (summaryButton) summaryButton.addEventListener('click', async () => {
   if (summaryMeta) { summaryMeta.hidden = true; summaryMeta.textContent = ''; }
   try {
     await jsonFetch('/api/share-summaries/start', { method: 'POST' });
+    awaitingSummaries = true;
     pollStatus();
   } catch (error) {
     setSummaryRunning(false);
@@ -531,11 +572,20 @@ const hideLoadMore = () => {
 
 const appendItems = (items) => {
   if (!listEl) return;
+  let added = 0;
   for (const item of items) {
     const id = Number(item && item.id);
     if (!Number.isFinite(id) || listState.seenIds.has(id)) continue;
     listState.seenIds.add(id);
-    listEl.appendChild(buildCard(item, Boolean(listState.q)));
+    const card = buildCard(item, Boolean(listState.q));
+    card.classList.add('is-entering');
+    card.style.animationDelay = `${Math.min(added, 6) * 45}ms`;
+    // animationend never fires when animations are disabled; always clear it.
+    const settle = () => card.classList.remove('is-entering');
+    card.addEventListener('animationend', settle, { once: true });
+    setTimeout(settle, 900 + Math.min(added, 6) * 45);
+    listEl.appendChild(card);
+    added++;
   }
   updateEmptyState();
 };
@@ -561,7 +611,7 @@ const buildCard = (item, searchActive) => {
   const link = document.createElement('a');
   const id = Number(item && item.id);
   link.href = `/notice/${Number.isFinite(id) ? id : ''}`;
-  link.textContent = String((item && item.title) || '');
+  link.textContent = String(item?.official_title || item?.title || item?.short_title || '');
   title.append(link);
   card.append(title);
 
@@ -900,29 +950,55 @@ if (sentinelEl && 'IntersectionObserver' in window) {
 
 initNoticeList();
 
-// Soft mouse halo (respects prefers-reduced-motion) -----------------------
+// Keyboard shortcuts & back to top ----------------------------------------
 
-const halo = document.createElement('div');
-halo.className = 'mouse-halo';
-halo.setAttribute('aria-hidden', 'true');
-document.body.appendChild(halo);
+const shortcutDialog = document.querySelector('#shortcutDialog');
+const backToTop = document.querySelector('#backToTop');
+const isTyping = (target) => target instanceof HTMLElement
+  && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
 
-const motionQuery = typeof window.matchMedia === 'function'
-  ? window.matchMedia('(prefers-reduced-motion: reduce)')
-  : null;
+document.addEventListener('keydown', (event) => {
+  if (event.defaultPrevented || event.ctrlKey || event.metaKey || event.altKey) return;
+  if (document.querySelector('dialog[open]')) return;
+  if (event.key === 'Escape' && document.activeElement === searchInput) {
+    searchInput.blur();
+    return;
+  }
+  if (isTyping(event.target)) return;
+  const key = event.key.toLowerCase();
+  if (key === '/') {
+    if (!searchInput) return;
+    event.preventDefault();
+    searchInput.focus();
+    searchInput.select();
+  } else if (key === '?') {
+    event.preventDefault();
+    shortcutDialog?.showModal();
+  } else if (key === 't') {
+    themeButton?.click();
+  } else if ((key === 'j' || key === 'k') && listEl) {
+    const links = Array.from(listEl.querySelectorAll('.notice-title a'));
+    if (!links.length) return;
+    event.preventDefault();
+    const current = links.indexOf(document.activeElement);
+    const step = key === 'j' ? 1 : -1;
+    const next = current < 0 ? (step > 0 ? 0 : links.length - 1)
+      : Math.min(links.length - 1, Math.max(0, current + step));
+    links[next].focus();
+    links[next].scrollIntoView({ block: 'nearest' });
+  }
+});
 
-const updateHalo = (x, y) => {
-  halo.style.setProperty('--halo-x', `${x}px`);
-  halo.style.setProperty('--halo-y', `${y}px`);
-};
-
-const handleMouseMove = (event) => {
-  if (motionQuery && motionQuery.matches) return;
-  updateHalo(event.clientX, event.clientY);
-};
-
-window.addEventListener('mousemove', handleMouseMove, { passive: true });
-
+document.querySelector('#openShortcuts')?.addEventListener('click', () => shortcutDialog?.showModal());
+if (backToTop) {
+  const updateBackToTop = () => { backToTop.hidden = window.scrollY < 480; };
+  window.addEventListener('scroll', updateBackToTop, { passive: true });
+  updateBackToTop();
+  backToTop.addEventListener('click', () => {
+    const smooth = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    window.scrollTo({ top: 0, behavior: smooth ? 'smooth' : 'auto' });
+  });
+}
 
 // Share dialog ------------------------------------------------------------
 
@@ -939,7 +1015,7 @@ const rebuildShare = () => {
   shareText.value = [...candidates.querySelectorAll('.candidate')]
     .filter((item) => item.querySelector('[type=checkbox]').checked)
     .map((item) => {
-      const edited = item.querySelector('[type=text]').value.trim();
+      const edited = item.querySelector('textarea').value.trim();
       return [edited, item.dataset.url].filter(Boolean).join(' ');
     })
     .join('\n');
@@ -955,9 +1031,10 @@ const appendShareCandidate = (item) => {
   checkbox.checked = true;
   const content = document.createElement('span');
   content.textContent = String(item.official_title || '');
-  const title = document.createElement('input');
-  title.type = 'text';
-  title.value = String(item.share_summary || item.short_title || item.official_title || '');
+  const title = document.createElement('textarea');
+  title.rows = 1;
+  title.setAttribute('aria-label', '编辑群分享摘要');
+  title.value = String(item.share_summary || item.official_title || item.short_title || '');
   content.appendChild(title);
   label.append(checkbox, content);
   candidates.appendChild(label);
@@ -1015,7 +1092,7 @@ document.querySelector('#copyShare')?.addEventListener('click', async () => {
 document.querySelector('#completeShare')?.addEventListener('click', async () => {
   const items = [...candidates.querySelectorAll('.candidate')].map((item) => ({
     id: Number(item.dataset.id), selected: item.querySelector('[type=checkbox]').checked,
-    title: item.querySelector('[type=text]').value.trim(), url: item.dataset.url,
+    title: item.querySelector('textarea').value.trim(), url: item.dataset.url,
   }));
   try {
     await jsonFetch('/api/share/complete', { method: 'POST', body: JSON.stringify({
@@ -1030,10 +1107,77 @@ document.querySelector('#completeShare')?.addEventListener('click', async () => 
 
 // Settings ----------------------------------------------------------------
 
+const jwcForm = document.querySelector('#jwcForm');
+if (jwcForm) {
+  const save = jwcForm.querySelector('#saveJwc');
+  const clear = jwcForm.querySelector('#clearJwc');
+  const state = document.querySelector('#jwcState');
+  const update = async (action) => {
+    if (save.disabled) return;
+    const saving = action === 'save';
+    const payload = saving ? Object.fromEntries(new FormData(jwcForm)) : {};
+    save.disabled = clear.disabled = true;
+    try {
+      await jsonFetch('/api/settings/jwc', {
+        method: 'POST', body: JSON.stringify({ action, ...payload }), redirect: 'error',
+      });
+      jwcForm.elements.username.value = saving ? payload.username.trim() : '';
+      jwcForm.elements.password.value = saving ? payload.password : '';
+      jwcForm.elements.password.removeAttribute('data-fill');
+      clear.hidden = !saving;
+      save.textContent = saving ? '更新账号' : '保存并启用自动登录';
+      state.textContent = saving ? '已加密保存。下次同步教务处公告时验证账号。' : '已清除账号和登录态。下次需要登录时会打开 Chrome。';
+      toast(saving ? '已启用自动登录' : '已清除登录信息');
+    } catch (error) {
+      toast(error.message);
+    } finally {
+      save.disabled = clear.disabled = false;
+    }
+  };
+  jwcForm.addEventListener('submit', (event) => {
+    event.preventDefault();
+    update('save');
+  });
+  clear.addEventListener('click', () => {
+    if (window.confirm('清除本机保存的教务账号、密码和登录态？已同步的公告会保留。')) update('clear');
+  });
+}
+
 const CAPABILITY_LABEL = { chat: 'Chat', embedding: 'Embedding', rerank: 'Rerank', summary: '摘要模型' };
+
+// Load only visible local settings, never embed secrets in the HTML.
+const loadedKeys = new WeakMap();
+document.querySelectorAll('form[data-capability] input[name$="api_key"]').forEach((field) => {
+  field.addEventListener('input', () => { field.dataset.reentered = '1'; });
+});
+document.querySelectorAll('input[data-fill]').forEach((field) => {
+  const section = field.closest('details');
+  const fill = async () => {
+    const kind = field.dataset.fill;
+    if (!kind || field.readOnly || field.value || (section && !section.open)) return;
+    field.readOnly = true;
+    try {
+      const data = await jsonFetch(`/api/settings/key/${kind}`, {
+        method: 'POST', headers: {'Content-Type': 'application/json', 'X-View-Key': '1'},
+        body: '{}', cache: 'no-store', redirect: 'error',
+      });
+      if (field.dataset.fill !== kind || field.value) return;
+      field.value = data.key;
+      if (section) loadedKeys.set(field, data.key);
+      field.removeAttribute('data-fill');
+    } catch (error) {
+      field.placeholder = '读取失败，请刷新或重新输入';
+      toast(error.message);
+    } finally { field.readOnly = false; }
+  };
+  section?.addEventListener('toggle', fill);
+  fill();
+});
 
 const capabilityPayload = (form) => {
   const payload = Object.fromEntries(new FormData(form));
+  const field = form.querySelector('input[name$="api_key"]');
+  if (field && loadedKeys.get(field) === field.value && !field.dataset.reentered) delete payload[field.name];
   const capability = form.dataset.capability;
   if (capability === 'embedding') payload.embedding_enabled = Boolean(form.embedding_enabled?.checked);
   if (capability === 'rerank') payload.rerank_enabled = Boolean(form.rerank_enabled?.checked);
@@ -1044,9 +1188,18 @@ document.querySelectorAll('form[data-capability]').forEach((form) => form.addEve
   event.preventDefault();
   const capability = form.dataset.capability;
   try {
+    const payload = capabilityPayload(form);
     await jsonFetch(`/api/settings/${capability}`, {
-      method: 'POST', body: JSON.stringify(capabilityPayload(form)),
+      method: 'POST', body: JSON.stringify(payload),
     });
+    const field = form.querySelector('input[name$="api_key"]');
+    const key = payload[field.name];
+    delete field.dataset.reentered;
+    if (key) loadedKeys.set(field, key);
+    else if (!field.value && loadedKeys.has(field)) field.value = loadedKeys.get(field);
+    const label = form.closest('details')?.querySelector('summary .muted');
+    if (label) label.textContent = capability === 'chat' ? payload.model || 'Chat'
+      : `${CAPABILITY_LABEL[capability]} · ${payload[`${capability}_enabled`] ? '已开启' : '未开启'}`;
     toast(`${CAPABILITY_LABEL[capability] || capability} 设置已保存`);
   } catch (error) { toast(error.message); }
 }));

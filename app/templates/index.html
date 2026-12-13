@@ -1,14 +1,13 @@
 {% extends "base.html" %}
 {% block content %}
 <header class="page-head compact">
-  <div class="head-title">
-    <h1>公告</h1>
-  </div>
+  {% include 'campus.html' %}
+  <h1>苏大未院公告</h1>
   <div class="actions">
-    <button id="syncButton" class="primary" type="button">同步公告</button>
+    <button id="syncButton" class="primary" type="button">{{ icon('sync') }}同步公告</button>
     <button id="stopButton" class="secondary" type="button" hidden>停止同步</button>
-    <button id="shareButton" class="secondary" type="button">生成群分享</button>
-    <button id="summaryButton" class="secondary" type="button">生成摘要</button>
+    <button id="shareButton" class="secondary" type="button">{{ icon('share') }}生成群分享</button>
+    <button id="summaryButton" class="secondary" type="button" title="补齐缺失或不完整的分享摘要">{{ icon('summary') }}生成摘要</button>
     <button id="stopSummaryButton" class="secondary" type="button" hidden>停止生成</button>
   </div>
 </header>
@@ -37,35 +36,40 @@
   </div>
 </section>
 
-<section class="panel notice-search-panel">
+<div class="mailbox">
+<section class="notice-search-panel" aria-label="筛选公告">
   <form id="noticeSearch" class="notice-search" method="get" action="{{ url_for('index') }}">
     <label class="search-field">
+      {{ icon('search') }}
       <span class="visually-hidden">搜索关键词</span>
       <input id="searchInput" name="q" value="{{ filters.q|e }}" placeholder="搜索标题或正文" autocomplete="off" type="search">
+      <kbd class="key-hint" aria-hidden="true">/</kbd>
     </label>
     <div class="source-select" id="sourceSelect">
       <input id="sourceInput" type="hidden" name="source" value="{{ filters.source|e }}">
       <button id="sourceSelectButton" class="source-select-button" type="button"
               aria-haspopup="listbox" aria-expanded="false" aria-controls="sourceSelectMenu">
-        <span id="sourceSelectedLabel">{% if filters.source == 'future_notices' %}未来学院·通知{% elif filters.source == 'future_aid' %}未来学院·奖助{% elif filters.source == 'jwc_notices' %}教务处·通知{% else %}全部来源{% endif %}</span>
-        <span class="source-chevron" aria-hidden="true">⌄</span>
+        {{ icon('filter') }}
+        <span id="sourceSelectedLabel">{% if filters.source == 'future_notices' %}未院·通知{% elif filters.source == 'future_aid' %}未院·奖助{% elif filters.source == 'jwc_notices' %}教务处·通知{% else %}全部来源{% endif %}</span>
+        <span class="source-chevron" aria-hidden="true">{{ icon('down') }}</span>
       </button>
       <div id="sourceSelectMenu" class="source-select-menu" role="listbox" aria-label="来源筛选" hidden>
         <button type="button" class="source-option" role="option" data-source="" data-label="全部来源" aria-selected="{{ 'true' if not filters.source else 'false' }}">全部来源</button>
       {% for src in sources %}
         <button type="button" class="source-option" role="option" data-source="{{ src.key|e }}"
-              data-label="{% if src.key == 'future_notices' %}未来学院·通知{% elif src.key == 'future_aid' %}未来学院·奖助{% else %}教务处·通知{% endif %}"
+              data-label="{% if src.key == 'future_notices' %}未院·通知{% elif src.key == 'future_aid' %}未院·奖助{% else %}教务处·通知{% endif %}"
               aria-selected="{{ 'true' if filters.source == src.key else 'false' }}">
-          {% if src.key == 'future_notices' %}未来学院·通知{% elif src.key == 'future_aid' %}未来学院·奖助{% else %}教务处·通知{% endif %}
+          {% if src.key == 'future_notices' %}未院·通知{% elif src.key == 'future_aid' %}未院·奖助{% else %}教务处·通知{% endif %}
         </button>
       {% endfor %}
       </div>
     </div>
     <label class="year-field">
+      {{ icon('calendar') }}
       <span class="visually-hidden">年份</span>
       <input id="yearInput" name="year" value="{{ filters.year|e }}" inputmode="numeric" placeholder="年份" autocomplete="off">
     </label>
-    <button class="primary search-submit" type="submit">搜索</button>
+    <button class="secondary search-submit" type="submit">搜索</button>
   </form>
 </section>
 
@@ -82,7 +86,7 @@
         <span class="meta-source">{{ notice.source_name|e }}</span>
         <span class="meta-date">{{ notice.published_date|e }}</span>
       </div>
-      <h2 class="notice-title"><a href="{{ url_for('notice_detail', notice_id=notice.id) }}">{{ (notice.short_title or notice.official_title)|e }}</a></h2>
+      <h2 class="notice-title"><a href="{{ url_for('notice_detail', notice_id=notice.id) }}">{{ (notice.official_title or notice.short_title)|e }}</a></h2>
       {% if notice.preview %}
       <p class="notice-preview{% if filters.q %} is-context{% endif %}">
         {% if notice.preview_fragments %}{% for fragment in notice.preview_fragments %}{% if fragment.match %}<mark>{{ fragment.text|e }}</mark>{% else %}{{ fragment.text|e }}{% endif %}{% endfor %}{% else %}{{ notice.preview|e }}{% endif %}
@@ -94,11 +98,15 @@
   <div id="noticeSentinel" class="notice-sentinel" aria-hidden="true"></div>
   <button id="noticeLoadMore" class="notice-load-more" type="button" hidden>继续加载</button>
   <p id="noticeEnd" class="notice-end" hidden>已加载全部公告</p>
-  <p id="noticeEmpty" class="notice-empty" {% if notices %}hidden{% endif %}>暂无匹配公告。首次使用请点击“同步公告”。</p>
+  <div id="noticeEmpty" class="notice-empty" role="status" {% if notices %}hidden{% endif %}>
+    {{ icon('inbox') }}<h2>暂无匹配公告</h2>
+    <p>试试其他关键词或来源。首次使用请点击“同步公告”。</p>
+  </div>
 </section>
+</div>
 
-<dialog id="shareDialog">
-  <form method="dialog" class="dialog-head"><div><p class="eyebrow">固定当前成功批次</p><h2>生成群分享</h2></div><button class="link" type="submit">关闭</button></form>
+<dialog id="shareDialog" aria-labelledby="shareHeading">
+  <form method="dialog" class="dialog-head"><div><h2 id="shareHeading">生成群分享</h2><p class="muted">范围截至最近一次成功同步。</p></div><button class="link" type="submit">关闭</button></form>
   <div class="share-mode" role="tablist" aria-label="分享范围">
     <button type="button" class="source-pill is-active" data-share-mode="new" role="tab" aria-selected="true">本次新增</button>
     <button type="button" class="source-pill" data-share-mode="range" role="tab" aria-selected="false">日期区间</button>

@@ -17,3 +17,13 @@ jwc-session.bin
 
 # Agent scratch space (never commit)
 .codex-scratch/
+.dsh-scratch/
+jwc-auth.bin
+jwc-auth.tmp
+*.sqlite*
+*.db
+*.db-*
+.env
+.env.*
+build/
+dist/

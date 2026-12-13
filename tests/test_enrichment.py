@@ -159,6 +159,20 @@ def test_process_one_notice_falls_back_when_chat_is_disabled():
     assert result["status"] == "disabled" and result["notice"]["id"] == 1
 
 
+def test_share_summary_rejects_prefix_across_cache_and_regeneration():
+    title = '关于组织开展大学生创新创业训练计划的通知'
+    old = title[:10]
+    db = DB([{**notice(), 'official_title': title, 'short_title': old, 'share_summary': old}])
+    config = Store(summary_enabled=True, summary_url='x', summary_model='m', summary_api_key='k')
+    client = SimpleNamespace(summarize_share=lambda *_args: '大学生创新创业训练计划……')
+    queue = EnrichmentQueue(db, config, lambda _: client)
+    assert queue.process_missing_summaries()['failed'] == 1
+    assert db.get_notice(1)['share_summary'] == old
+    client.summarize_share = lambda *_args: '大学生创新创业训练计划申报'
+    assert queue.process_missing_summaries()['generated'] == 1
+    assert db.get_notice(1)['share_summary'] == '大学生创新创业训练计划申报'
+
+
 def test_share_summary_cache_skips_client():
     item = {**notice(), "share_summary": "本科生创新项目开始申报"}
     called = []
@@ -198,6 +212,21 @@ def test_share_summary_calls_dedicated_ai_once_without_hard_truncation():
     assert db.get_notice(1)["share_summary"] == result["summary"]
 
 
+def test_batch_auth_failure_stops_after_one_and_never_echoes_provider_text():
+    from app.ai_client import AuthenticationError
+    calls = []
+    def denied(*args):
+        calls.append(1)
+        raise AuthenticationError('secret upstream text 401')
+    settings = Store(summary_enabled=True, summary_url='x', summary_model='m', summary_api_key='secret')
+    queue = EnrichmentQueue(DB([notice(i) for i in range(10)]), settings,
+                            lambda _: SimpleNamespace(summarize_share=denied))
+    result = queue.process_missing_summaries()
+    assert len(calls) == result['failed'] == result['processed'] == 1
+    assert '9 条未尝试' in result['message'] and 'secret' not in str(result)
+    assert result['failure_reasons'] == {'鉴权失败，请检查摘要 Key 或权限 (HTTP 401)': 1}
+
+
 def test_share_summary_failure_is_not_cached():
     class Client:
         def summarize_share(self, *_args): raise AIError("temporary")
@@ -208,6 +237,14 @@ def test_share_summary_failure_is_not_cached():
     ).summarize_share(1)
     assert result["status"] == "failed"
     assert db.get_notice(1).get("share_summary", "") == ""
+
+
+def test_share_summary_refusal_is_not_a_valid_topic():
+    db = DB([notice()])
+    store = Store(summary_enabled=True, summary_url='x', summary_model='m', summary_api_key='k')
+    fake = SimpleNamespace(summarize_share=lambda *_: '未提供公告内容无法生成摘要')
+    assert EnrichmentQueue(db, store, lambda _: fake).summarize_share(1)['status'] == 'failed'
+    assert not db.get_notice(1).get('share_summary')
 
 
 def test_share_summary_rejects_too_short_ai_output():

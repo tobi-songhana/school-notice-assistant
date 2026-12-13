@@ -6,10 +6,11 @@ from datetime import date
 import os
 from uuid import uuid4
 
-from flask import Flask, jsonify, make_response, render_template, request
+from flask import Flask, g, jsonify, make_response, render_template, request
 
 from .ai_client import AIClient
 from .config_store import AIConfig, ConfigSecurityError, normalize_chat_url
+from .jwc_auth import JWCAuthError
 from .settings import SOURCES
 
 
@@ -26,6 +27,31 @@ def create_app(
 ) -> Flask:
     app = Flask(__name__)
     heartbeat = getattr(lifecycle, "heartbeat", lifecycle)
+
+    @app.before_request
+    def protect_local_service():
+        g.script_nonce = uuid4().hex
+        if request.host.split(':', 1)[0] not in {'127.0.0.1', 'localhost'}:
+            return jsonify(error='仅限本机访问'), 403
+        if request.method == 'POST':
+            origin = request.headers.get('Origin')
+            if ((origin is not None and origin != request.host_url.rstrip('/'))
+                    or request.headers.get('Sec-Fetch-Site', 'same-origin') != 'same-origin'):
+                return jsonify(error='请从本机助手页面操作'), 403
+
+    @app.after_request
+    def local_headers(response):
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+        if response.mimetype == 'text/html':
+            response.headers['Content-Security-Policy'] = (
+                f"script-src 'nonce-{g.script_nonce}'; connect-src 'self'; frame-ancestors 'none'; "
+                "object-src 'none'; frame-src 'none'; form-action 'self'; base-uri 'none'"
+            )
+        if request.endpoint != 'static':
+            response.headers['Cache-Control'] = 'no-store'
+        return response
 
     @app.get('/api/health')
     def health():
@@ -120,6 +146,7 @@ def create_app(
         notice["info_card"] = [
             ("适用对象", notice.get("audience")), ("截止时间", notice.get("deadline")),
             ("需要操作", notice.get("action")), ("开始时间", notice.get("start_time")),
+            ("所需材料", "、".join(map(str, notice.get("materials") or []))),
             ("方式或地点", notice.get("method_or_location")), ("联系方式", notice.get("contact")),
         ]
         return render_template("detail.html", notice=notice)
@@ -128,7 +155,7 @@ def create_app(
         notice: dict, ai_status: str, warning: str = "",
         *, summary: str = "", cached: bool = False,
     ) -> dict:
-        title = str(notice.get("short_title") or notice.get("official_title") or "\u672a\u547d\u540d\u516c\u544a").strip()
+        title = str(notice.get("official_title") or notice.get("short_title") or "\u672a\u547d\u540d\u516c\u544a").strip()
         text_summary = str(summary or "").strip()
         if not text_summary:
             text_summary = title
@@ -249,6 +276,14 @@ def create_app(
                 if use_summary and payload.get("summary_api_key") else current.summary_api_key
             ),
         )
+        # Never silently forward an existing key to a different endpoint.
+        for url_field, key_field in (('base_url', 'api_key'), ('embedding_url', 'embedding_api_key'),
+                                     ('rerank_url', 'rerank_api_key'), ('summary_url', 'summary_api_key')):
+            old_url = getattr(current, url_field).strip().rstrip('/')
+            new_url = getattr(config, url_field).strip().rstrip('/')
+            if (old_url != new_url and getattr(current, key_field)
+                    and not str(payload.get(key_field) or '').strip()):
+                raise ValueError('更换模型地址时，请重新填写该服务的 API Key')
         return config
 
     def _validate_capability(config: AIConfig, capability: str) -> None:
@@ -267,9 +302,69 @@ def create_app(
         ):
             raise ValueError("摘要模型启用后必须独立填写 URL、Key 和模型")
 
-    @app.get("/settings")
+    jwc_store = getattr(getattr(coordinator, 'jwc_auth', None), 'store', None)
+
+    def local_origin():
+        return (request.host.split(':', 1)[0] in {'127.0.0.1', 'localhost'}
+                and request.headers.get('Origin') == request.host_url.rstrip('/'))
+
+    @app.post('/api/settings/key/<capability>')
+    def view_saved_key(capability):
+        if (not local_origin() or request.headers.get('Sec-Fetch-Site') != 'same-origin'
+                or not request.is_json or request.headers.get('X-View-Key') != '1'):
+            return jsonify(error='只能从本机设置页查看'), 403
+        if capability not in ('chat', 'embedding', 'rerank', 'summary', 'jwc'):
+            return jsonify(error='未知配置'), 404
+        try:
+            if capability == 'jwc':
+                key = jwc_store.snapshot()[1].get('password') if jwc_store else None
+            else:
+                key = config_store.saved_key(capability)
+        except (OSError, ValueError, ConfigSecurityError, JWCAuthError):
+            key = ''
+        if not key:
+            return jsonify(error='没有可查看的本机密钥'), 404
+        response = jsonify(key=key)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Cross-Origin-Resource-Policy'] = 'same-origin'
+        return response
+
+    @app.get('/settings')
     def settings_page():
-        return render_template("settings.html", config=config_view())
+        try:
+            status = jwc_store.status() if jwc_store else {}
+            if status.get('saved'):
+                status['username'] = jwc_store.account_name()
+        except (JWCAuthError, OSError):
+            status = {'unreadable': True}
+        config = config_view()
+        return render_template('settings.html', config=config, jwc=status)
+
+    @app.post('/api/settings/jwc')
+    def update_jwc():
+        if not local_origin():
+            return jsonify(error='请从本机助手的设置页操作'), 403
+        if not request.is_json or not request.content_length or request.content_length > 8192:
+            return jsonify(error='请求格式不正确'), 400
+        payload = request.get_json(silent=True)
+        if not isinstance(payload, dict) or payload.get('action') not in ('save', 'clear'):
+            return jsonify(error='请选择保存或清除登录信息'), 400
+        if not jwc_store:
+            return jsonify(error='教务登录服务不可用，请重启助手'), 503
+        if coordinator.status().get('running'):
+            return jsonify(error='请等本次同步结束再修改登录信息'), 409
+        try:
+            if payload['action'] == 'clear':
+                jwc_store.clear()
+            else:
+                username, password = payload.get('username'), payload.get('password')
+                if not (isinstance(username, str) and 0 < len(username.strip()) <= 128
+                        and isinstance(password, str) and 0 < len(password) <= 512):
+                    return jsonify(error='请填写统一身份认证账号和密码'), 400
+                jwc_store.save(username.strip(), password)
+        except (JWCAuthError, OSError, ValueError):
+            return jsonify(error='无法更新登录信息，请检查当前 Windows 用户和数据目录权限'), 500
+        return jsonify(ok=True)
 
     @app.get("/history")
     def share_history():

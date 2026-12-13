@@ -18,7 +18,7 @@ from .ai_client import AIClient
 from .config_store import ConfigStore
 from .database import Database
 from .enrichment import EnrichmentQueue
-from .jwc_auth import JWCAuthManager
+from .jwc_auth import JWCAuthManager, JwcStore
 from .lifecycle import ControlledTasks, HeartbeatMonitor, LifecycleController, SingleInstanceLock
 from .settings import (
     DATA_DIR, DATABASE_PATH, HEARTBEAT_ORPHAN_SECONDS, HOST, LAST_PAGE_GRACE_SECONDS, PORT, SOURCES,
@@ -162,7 +162,7 @@ def main() -> int:
         )
         lifecycle = LifecycleController(lock, heartbeat, tasks, on_shutdown=close_resources)
         config_store = ConfigStore(DATA_DIR / "config.json")
-        jwc_auth = JWCAuthManager()
+        jwc_auth = JWCAuthManager(JwcStore(DATA_DIR))
         enrichment = EnrichmentQueue(database, config_store, AIClient, tasks=tasks)
         search_service = SearchService(database, config_store, AIClient)
         # 启动只组装服务，不执行学校抓取或 AI 请求。

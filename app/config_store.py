@@ -324,6 +324,14 @@ class ConfigStore:
                 return decrypted.decode('utf-8')
         return os.environ.get(environment_name)
 
+    def saved_key(self, capability: str) -> str:
+        """Read only a locally saved key, never an environment override."""
+        path = {'chat': self.key_path, 'embedding': self.embedding_key_path,
+                'rerank': self.rerank_key_path, 'summary': self.summary_key_path}[capability]
+        if not path.exists():
+            return ''
+        return (self._try_dpapi_decrypt(path.read_bytes()) or b'').decode('utf-8')
+
     def key_hint(self, capability: str = 'chat') -> str:
         """返回 Key 状态提示。"""
         paths = {

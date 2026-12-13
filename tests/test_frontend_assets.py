@@ -20,7 +20,7 @@ class TestHtmlXss(unittest.TestCase):
         html = read_text(TEMPLATES / "index.html")
         self.assertIn('value="{{ filters.q|e }}"', html, "搜索框应使用 |e 转义")
         self.assertIn('value="{{ filters.year|e }}"', html, "年份输入应使用 |e 转义")
-        self.assertIn('{{ (notice.short_title or notice.official_title)|e }}', html)
+        self.assertIn('{{ (notice.official_title or notice.short_title)|e }}', html)
         self.assertIn("{{ notice.preview|e }}", html)
         self.assertIn("{{ fragment.text|e }}", html)
         self.assertIn('{% elif notice.snippet %}<p class="notice-preview">{{ notice.snippet|e }}</p>{% endif %}', html)
@@ -49,8 +49,8 @@ class TestHtmlXss(unittest.TestCase):
         self.assertIn('{% for src in sources %}', html)
         self.assertIn('data-source="{{ src.key|e }}"', html)
         self.assertIn('data-source=""', html, "全部 按钮应保留空 source")
-        self.assertIn("未来学院·通知", html)
-        self.assertIn("未来学院·奖助", html)
+        self.assertIn("未院·通知", html)
+        self.assertIn("未院·奖助", html)
         self.assertIn("教务处·通知", html)
         self.assertNotIn('<select id="sourceFilter"', html, "不应退回原生下拉")
 
@@ -234,7 +234,7 @@ class TestInteractionFeatures(unittest.TestCase):
         self.assertIn('id="summaryPanel"', index)
         self.assertIn("/api/share-summaries/start", js)
         self.assertIn("status.summary_job?.running", js)
-        self.assertIn("item.share_summary || item.short_title || item.official_title", js)
+        self.assertIn("item.share_summary || item.official_title || item.short_title", js)
         self.assertNotIn("`【${", js)
 
     def test_exit_stops_polling_and_has_browser_close_fallback(self):
@@ -289,6 +289,34 @@ class TestMobileUsability(unittest.TestCase):
         self.assertIn("prefers-reduced-motion: reduce", css)
         css2 = read_text(STATIC / "sync-status.css")
         self.assertIn("prefers-reduced-motion: reduce", css2)
+
+
+class TestInteractionMotion(unittest.TestCase):
+    """按键反馈、键盘快捷键与动效降级。"""
+
+    def test_buttons_have_press_ripple_and_icon_motion(self):
+        js = read_text(STATIC / "app.js")
+        css = read_text(STATIC / "style.css")
+        self.assertIn("ripple.className = 'ripple'", js)
+        self.assertIn("is-copied", js)
+        self.assertIn("@keyframes ripple", css)
+        self.assertIn("@keyframes spin", css)
+        self.assertIn("prefers-reduced-motion: reduce", css)
+
+    def test_keyboard_shortcuts_are_documented_and_guarded(self):
+        js = read_text(STATIC / "app.js")
+        html = read_text(TEMPLATES / "base.html")
+        for key in ("'/'", "'?'", "'t'", "'j'", "'k'"):
+            self.assertIn(key, js)
+        self.assertIn("isTyping(event.target)", js)
+        self.assertIn('id="shortcutDialog"', html)
+        self.assertIn('id="openShortcuts"', html)
+        self.assertIn('id="backToTop"', html)
+
+    def test_ripple_and_entering_cards_are_cleaned_up(self):
+        js = read_text(STATIC / "app.js")
+        self.assertIn("ripple.remove()", js)
+        self.assertIn("classList.remove('is-entering')", js)
 
 
 class TestButtonErrorRecovery(unittest.TestCase):

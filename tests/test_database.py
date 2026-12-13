@@ -264,12 +264,28 @@ def test_ai_ready_and_pending_round_trip(db):
     assert db.list_pending_ai()[0]["id"] == notice_id
 
 
+def test_page_reuses_share_without_hiding_search_context_or_rewriting_data(db):
+    title = '关于本科生学科竞赛报名工作的通知'
+    sync(db, document('sharing', title=title))
+    ident = db.list_notices()[0]['id']
+    assert db.update_share_summary(ident, '本科生竞赛报名')
+    assert not db.update_share_summary(ident, '字' * 240)
+    assert db.list_notice_page()['items'][0]['preview'] == '本科生竞赛报名'
+    assert '大学生创新创业' in db.list_notice_page(q='大学生创新创业')['items'][0]['preview']
+    db._db.execute('UPDATE notices SET short_title=?,share_summary=? WHERE id=?', (title[:8], title[:8], ident))
+    item = db.list_notice_page()['items'][0]
+    assert item['title'] == title and item['short_title'] == ''
+    assert '大学生创新创业' in item['preview']
+    assert db.get_share_candidates('range', '2026-08-01', '2026-08-01')['items'][0]['share_summary'] == ''
+    assert db._db.execute('SELECT share_summary FROM notices WHERE id=?', (ident,)).fetchone()[0] == title[:8]
+
+
 def test_share_summary_cache_round_trip(db):
     sync(db, document("share-cache"))
     notice_id = db.list_notices()[0]["id"]
     assert db.get_notice(notice_id)["share_summary"] == ""
-    assert db.update_share_summary(notice_id, "  本科生创新项目开始申报  \n不应保存")
-    assert db.get_notice(notice_id)["share_summary"] == "本科生创新项目开始申报"
+    assert db.update_share_summary(notice_id, "  本科生创新项目开始申报  \n需提交申请表")
+    assert db.get_notice(notice_id)["share_summary"] == "本科生创新项目开始申报 需提交申请表"
     assert db.list_missing_share_summaries() == []
     assert db.list_share_summary_candidates()[0]["id"] == notice_id
     assert db.update_share_summary(notice_id, "")

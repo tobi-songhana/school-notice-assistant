@@ -79,9 +79,22 @@ def sample_notice():
 def test_homepage_uses_real_template_and_filters():
     client, db, *_ = setup(); db.notices = [sample_notice()]
     response = client.get("/?q=大创&source=future_notices&year=2026")
-    assert response.status_code == 200 and "学校公告助手" in response.get_data(as_text=True)
+    assert response.status_code == 200 and "<h1>苏大未院公告</h1>" in response.get_data(as_text=True)
     assert "<img src=x onerror=1>" not in response.get_data(as_text=True)
     assert db.filters == {"q": "大创", "source_key": "future_notices", "year": 2026, "limit": 15}
+
+
+def test_unabridged_titles_summary_and_share_fallback():
+    client, db, *_ = setup()
+    original = '关于组织开展' + '联合培养项目' * 10 + '报名的通知'
+    summary = '面向全校本科生开放申请。' * 10 + '请在规定日期前提交材料。'
+    db.notices = [dict(sample_notice(), official_title=original, short_title='项目报名', summary=summary)]
+    home = client.get('/').get_data(as_text=True)
+    detail = client.get('/notice/1').get_data(as_text=True)
+    assert original in home and f'<h1>{original}</h1>' in detail
+    assert summary in detail and 'id="themeToggle"' in home
+    draft = client.post('/api/notices/1/share-draft').get_json()
+    assert draft['summary'] == original and draft['text'].startswith(original)
 
 
 def test_detail_and_missing_notice():
@@ -129,6 +142,89 @@ def test_range_share_filter_and_metadata_are_forwarded():
     assert db.completed[3] == {
         "selection_mode": "range", "date_start": "2026-08-01", "date_end": "2026-08-18",
     }
+
+
+def test_jwc_settings_are_same_origin_and_write_only():
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+    from app.jwc_auth import JWCAuthError
+
+    auth = Mock()
+    auth.status.return_value = dict(saved=True, session=True, paused=False)
+    auth.account_name.return_value = 'student999'
+    coordinator = Coordinator()
+    coordinator.jwc_auth = SimpleNamespace(store=auth)
+    client = create_app(DB(), coordinator, Store()).test_client()
+    path = '/api/settings/jwc'
+    headers = {'Origin': 'http://localhost'}
+    payload = dict(action='save', username=' student999 ', password=' privateXYZ ')
+    assert client.post(path, json=payload).status_code == 403
+    assert client.post(path, json=payload, headers={'Origin': 'https://other.test'}).status_code == 403
+    assert client.post(path, data=payload, headers=headers).status_code == 400
+    assert client.post(path, json={'action': 'save'}, headers=headers).status_code == 400
+    auth.save.assert_not_called()
+    result = client.post(path, json=payload, headers=headers)
+    assert result.get_json() == {'ok': True}
+    auth.save.assert_called_once_with('student999', ' privateXYZ ')
+    page = client.get('/settings')
+    assert page.status_code == 200 and page.cache_control.no_store
+    assert '已缓存登录态' in page.get_data(as_text=True)
+    assert b'privateXYZ' not in page.data and b'value="student999"' in page.data
+    assert 'data-fill="jwc"' in page.get_data(as_text=True)
+    auth.snapshot.return_value = (1, {'password': 'privateXYZ', 'cookies': ['never expose']})
+    view = '/api/settings/key/jwc'
+    assert client.post(view, json={}, headers=headers).status_code == 403
+    guarded = {**headers, 'Sec-Fetch-Site': 'same-origin', 'X-View-Key': '1'}
+    secret = client.post(view, json={}, headers=guarded)
+    assert secret.cache_control.no_store and secret.json == {'key': 'privateXYZ'}
+    auth.save.side_effect = JWCAuthError('privateXYZ')
+    error = client.post(path, json=payload, headers=headers)
+    assert error.status_code == 500 and b'privateXYZ' not in error.data
+    assert client.post(path, json={'action': 'clear'}, headers=headers).status_code == 200
+    auth.clear.assert_called_once_with()
+    coordinator.status = lambda: {'running': True}
+    assert client.post(path, json=payload, headers=headers).status_code == 409
+
+
+def test_local_saved_key_requires_explicit_same_origin_view():
+    client, _, _, store, _ = setup()
+    store.saved_key = lambda kind: 'abc-PRIVATE-1234' if kind == 'chat' else ''
+    page = client.get('/settings').get_data(as_text=True)
+    assert 'PRIVATE' not in page and '1234' not in page
+    assert 'data-toggle-secret' not in page and '已保存的 Key' not in page
+    assert page.count('name="api_key"') == 1
+    path = '/api/settings/key/chat'
+    headers = {'Origin': 'http://localhost', 'Sec-Fetch-Site': 'same-origin', 'X-View-Key': '1'}
+    assert client.post(path, json={}).status_code == 403
+    assert client.post(path, json={}, headers={**headers, 'Origin': 'https://outside.test'}).status_code == 403
+    result = client.post(path, json={}, headers=headers)
+    assert result.cache_control.no_store and result.json == {'key': 'abc-PRIVATE-1234'}
+    assert client.post('/api/settings/key/summary', json={}, headers=headers).status_code == 404
+
+
+def test_local_boundary_and_script_nonce():
+    client, *_ = setup()
+    assert client.get('/', headers={'Host': 'other.test'}).status_code == 403
+    for endpoint in ('/api/sync', '/api/exit', '/api/settings/test/chat'):
+        assert client.post(endpoint, headers={'Origin': 'https://other.test'}).status_code == 403
+        assert client.post(endpoint, headers={'Sec-Fetch-Site': 'cross-site'}).status_code == 403
+    first = client.get('/')
+    policy = first.headers['Content-Security-Policy']
+    nonce = policy.split("'nonce-")[1].split("'")[0]
+    assert first.get_data(as_text=True).count(f'nonce="{nonce}"') == 2
+    assert nonce not in client.get('/').headers['Content-Security-Policy']
+    assert first.cache_control.no_store
+
+
+def test_new_endpoint_cannot_reuse_saved_key():
+    client, _, _, store, _ = setup()
+    store.config.summary_url = 'https://previous.example'
+    store.config.summary_api_key = 'old-secret'
+    for path in ('/api/settings', '/api/settings/summary', '/api/settings/test/summary'):
+        response = client.post(path, json={'summary_url': 'https://next.example'})
+        assert response.status_code == 400 and '重新填写' in response.json['error']
+        assert 'old-secret' not in response.get_data(as_text=True)
+    assert store.config.summary_url == 'https://previous.example'
 
 
 def test_settings_never_echo_api_key():

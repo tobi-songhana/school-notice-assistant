@@ -8,7 +8,10 @@ on:
 
 jobs:
   pytest:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 5
 
     steps:
@@ -28,6 +31,12 @@ jobs:
       - name: Run offline test suite
         run: |
           python -m pytest -q
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Check frontend lifecycle
+        run: node --test tests/frontend_exit.test.cjs
 
       # Tests use offline fixtures and fake transports. We intentionally do not
       # install Playwright browser binaries here; the production code only

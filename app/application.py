@@ -162,7 +162,7 @@ class SyncCoordinator:
                             if source.key != "jwc_notices" or self.jwc_auth is None or auth_attempted:
                                 raise
                             auth_attempted = True
-                            self.set_waiting_auth("请在弹出的苏大统一认证页面完成登录")
+                            self.set_waiting_auth("正在检查教务处登录状态")
                             cookies = self.jwc_auth.login(
                                 entry.url, cancel_event=event,
                                 on_status=lambda message: self.set_waiting_auth(message),

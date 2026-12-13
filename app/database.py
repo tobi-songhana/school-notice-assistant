@@ -13,7 +13,16 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from .models import AIEnrichment, AIStatus, NoticeDocument
-from .snippets import build_preview
+from .snippets import build_preview, complete_text, usable_share_summary
+
+
+def _display_texts(row: sqlite3.Row, q: str) -> tuple[str, str, str, str]:
+    title = row['official_title']
+    short = complete_text(row['short_title'], title)
+    summary = complete_text(row['summary'], title)
+    share = usable_share_summary(row['share_summary'], title)
+    preview = build_preview(row['body_text'], q, summary or (share if not q.strip() else ''))
+    return short, summary, share, preview['text']
 
 
 def _json(value: Any) -> str:
@@ -336,26 +345,25 @@ class Database:
             (row["id"],),
         ).fetchall()
         body = row["body_text"]
-        start = max(0, body.casefold().find(q.casefold()) - 70) if q and q.casefold() in body.casefold() else 0
-        snippet = body[start:start + 240]
+        short, summary, share, snippet = _display_texts(row, q)
         external = row["requires_external_system"]
         return {
             "id": int(row["id"]), "site_key": row["site_key"], "article_id": row["article_id"],
             "source_key": cats[0]["source_key"] if cats else "",
             "source_name": cats[0]["source_name"] if cats else "",
-            "official_title": row["official_title"], "short_title": row["short_title"],
+            "official_title": row["official_title"], "short_title": short,
             "original_url": row["original_url"], "published_date": row["published_date"],
             "body_text": body, "body_html": row["body_html"],
             "attachment_names": _loads(row["attachment_names"], []),
             "categories": [item["category"] for item in cats],
             "first_sync_run_id": int(row["first_sync_run_id"]), "ai_status": row["ai_status"],
-            "summary": row["summary"], "audience": row["audience"], "deadline": row["deadline"],
+            "summary": summary, "audience": row["audience"], "deadline": row["deadline"],
             "action": row["action"], "start_time": row["start_time"],
             "materials": _loads(row["materials"], []), "method_or_location": row["method_or_location"],
             "contact": row["contact"],
             "requires_external_system": None if external is None else bool(external),
             "uncertainty": row["uncertainty"], "tags": _loads(row["tags"], []),
-            "share_summary": row["share_summary"], "snippet": snippet,
+            "share_summary": share, "snippet": snippet,
         }
 
     def list_notices(
@@ -429,7 +437,7 @@ class Database:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         offset = 0 if page == 1 else 15 + (page - 2) * page_size
         projection = """n.id,n.official_title,n.short_title,n.original_url,
-            n.published_date,n.body_text,n.summary,n.ai_status,
+            n.published_date,n.body_text,n.summary,n.share_summary,n.ai_status,
             COALESCE((SELECT c.source_name FROM notice_categories c
                 WHERE c.notice_id=n.id ORDER BY c.rowid LIMIT 1),'') AS source_name"""
         order = (
@@ -446,13 +454,12 @@ class Database:
 
         items: list[dict[str, Any]] = []
         for row in rows:
-            preview = build_preview(row["body_text"], q, row["summary"])
-            preview_text = str(preview.get("text") or "")
+            short, _, _, preview_text = _display_texts(row, q)
             items.append({
                 "id": int(row["id"]),
-                "title": row["short_title"] or row["official_title"],
+                "title": row["official_title"] or short,
                 "official_title": row["official_title"],
-                "short_title": row["short_title"],
+                "short_title": short,
                 "source_name": row["source_name"],
                 "published_date": row["published_date"],
                 "original_url": row["original_url"],
@@ -476,13 +483,15 @@ class Database:
     def update_share_summary(self, notice_id: int, summary: str) -> bool:
         """Persist a single-line share summary for the one-click share flow.
 
-        The cache lives on the notice row so the next request can skip the
-        AI call.  Input is clamped to a few hundred characters to avoid
-        growing the database with bloated summaries from buggy responses.
+        Reject invalid output rather than storing a clipped prefix. An empty
+        string remains the explicit cache-clear operation.
         """
-        lines = str(summary or '').strip().splitlines()
-        cleaned = lines[0][:200].strip() if lines else ''
+        cleaned = ' '.join(summary.split())
         with self._lock, self._transaction() as conn:
+            if cleaned:
+                row = conn.execute('SELECT official_title FROM notices WHERE id=?', (notice_id,)).fetchone()
+                if row is None or not usable_share_summary(cleaned, row['official_title']):
+                    return False
             cur = conn.execute(
                 "UPDATE notices SET share_summary=? WHERE id=?",
                 (cleaned, int(notice_id)),

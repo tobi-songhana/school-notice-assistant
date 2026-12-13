@@ -66,6 +66,43 @@ import re
 from typing import Any
 
 
+SHARE_TEMPORAL_RE = re.compile(
+    r'(?:20\d{2}\s*年\s*)?\d{1,2}\s*月(?:\s*\d{1,2}\s*[日号]?)?'
+    r'|(?:\d{1,2}\s*[日号]\s*(?:至|到|—|－|-)\s*\d{1,2}\s*[日号]?)'
+    r'|(?:\d{1,2}\s*[日号])'
+    r'|(?:\d{1,2}\s*[:：]\s*\d{2})'
+    r'|(?:\d{4}[-/.]\d{1,2}[-/.]\d{1,2})'
+    r'|(?:截止(?:时间|日期)?|截至)'
+)
+
+
+def usable_share_summary(value: Any, title: str = '') -> str:
+    text = complete_text(value, title)
+    if re.search(r'无法(?:生成|提取|概括|总结|摘要)|(?:未|没有)提供(?:公告|通知|正文|文本)|^请(?:先)?提供(?:公告|通知|正文|文本)', text):
+        return ''
+    if not 4 <= len(text) <= 40 or SHARE_TEMPORAL_RE.search(text):
+        return ''
+    return text
+
+
+def complete_text(value: Any, title: str = '') -> str:
+    """Reject visible truncation in generated text without editing the source."""
+    text = value.strip() if isinstance(value, str) else ''
+    if not text or re.search(r'(?:…|\.{2,}|[，、：,:]|<\/?think>|```|[{}])$', text, re.I):
+        return ''
+    if re.search(r'```|</?think>|^\s*[\[{]', text, re.I):
+        return ''
+    if any(text.count(a) != text.count(b) for a, b in ('《》', '（）', '()', '【】', '“”', '[]')):
+        return ''
+    # A prefix can be a deliberate abbreviation when it only drops a notice suffix.
+    compact = re.sub(r'\s+', '', text)
+    original = re.sub(r'\s+', '', title or '')
+    if original.startswith(compact) and len(compact) < len(original):
+        if not re.fullmatch(r'(?:的)?(?:通知|公告|公示|通告|标题)[。！]?', original[len(compact):]):
+            return ''
+    return text
+
+
 # ---- Punctuation classes -------------------------------------------------
 
 # Strong sentence-end punctuation (Chinese + ASCII) plus line breaks.

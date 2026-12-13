@@ -1,6 +1,21 @@
 {% extends "base.html" %}
-{% block title %}分享历史 · 学校公告助手{% endblock %}
+{% block title %}分享历史 · 苏大未院公告{% endblock %}
 {% block content %}
-<section class="page-head"><p class="eyebrow">可重新复制</p><h1>分享历史</h1></section>
-{% for batch in batches %}<article class="panel"><div class="meta"><span>{{ batch.completed_at }}</span><span>同步批次至 {{ batch.through_run_id }}</span></div><pre>{{ batch.copied_text }}</pre><button class="secondary" data-copy="{{ batch.copied_text }}">复制</button></article>{% else %}<div class="empty">尚无分享历史。</div>{% endfor %}
+<header class="page-head"><h1>分享历史</h1></header>
+{% for batch in batches %}
+<article class="panel share-record">
+  <header>
+    <div><h2>{{ batch.completed_at }}</h2><span class="muted">同步批次至 {{ batch.through_run_id }}</span></div>
+    <button class="secondary" type="button" data-copy="{{ batch.copied_text }}">{{ icon('copy') }}复制文本</button>
+  </header>
+  <pre>{{ batch.copied_text }}</pre>
+</article>
+{% else %}
+<section class="panel empty">
+  {{ icon('history') }}
+  <h2>尚无分享历史</h2>
+  <p>生成群分享并点击“本批处理完成”后，就能在这里重新复制。</p>
+  <a class="secondary" href="{{ url_for('index') }}">{{ icon('back') }}返回公告收件箱</a>
+</section>
+{% endfor %}
 {% endblock %}

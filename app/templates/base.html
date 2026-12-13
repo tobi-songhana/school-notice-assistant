@@ -1,34 +1,90 @@
+{% macro icon(name) -%}
+  {% set paths = {
+    'inbox': 'M3 14 6 4h12l3 10v6H3z M3 14h5l2 3h4l2-3h5',
+    'history': 'M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2',
+    'settings': 'M4 7h5m4 0h7M4 17h9m4 0h3 M9 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0 M13 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0',
+    'exit': 'M12 3v9 M6 5.5a9 9 0 1 0 12 0',
+    'sync': 'M3 10a9 9 0 0 1 15.4-4.4L21 9m0-6v6h-6 M21 14a9 9 0 0 1-15.4 4.4L3 15m0 6v-6h6',
+    'share': 'M4 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M15 5a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M15 19a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0 M8.6 10.6l6.8-4.2M8.6 13.4l6.8 4.2',
+    'summary': 'M4 5h16M4 10h10M4 15h6 M17 12q0 5-5 5 5 0 5 5 0-5 5-5-5 0-5-5z',
+    'search': 'M3 10a7 7 0 1 0 14 0 7 7 0 1 0-14 0 M15 15l6 6',
+    'down': 'M6 9l6 6 6-6',
+    'calendar': 'M4 5h16v15H4z M8 3v4m8-4v4M4 10h16',
+    'copy': 'M8 8h12v13H8z M4 16V3h12',
+    'back': 'M20 12H4m7-7-7 7 7 7',
+    'external': 'M13 4h7v7m0-7L10 14 M9 5H4v15h15v-5',
+    'filter': 'M3 5h18l-7 8v6l-4 2v-8z'
+  } %}
+  <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="{{ paths[name] }}"/></svg>
+{%- endmacro %}
 <!doctype html>
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{% block title %}学校公告助手{% endblock %}</title>
+  <script nonce="{{ g.script_nonce }}">
+    (() => {
+      let mode;
+      try { mode = localStorage.getItem('campus-theme'); } catch {}
+      document.documentElement.dataset.theme = mode === 'day' || mode === 'night' ? mode
+        : (matchMedia('(prefers-color-scheme: dark)').matches || new Date().getHours() >= 18 || new Date().getHours() < 7 ? 'night' : 'day');
+    })();
+  </script>
+  <title>{% block title %}苏大未院公告{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='sync-status.css') }}">
 </head>
 <body>
   <header class="topbar">
-    <a class="brand" href="{{ url_for('index') }}">学校公告助手</a>
-    <nav>
-      <a href="{{ url_for('index') }}">公告</a>
-      <a href="{{ url_for('share_history') }}">分享历史</a>
-      <a href="{{ url_for('settings_page') }}">设置</a>
-      <button class="link danger" data-exit>退出程序</button>
-    </nav>
+    <div class="nav-wrap">
+      <a class="brand" href="{{ url_for('index') }}">
+        <svg class="gate" viewBox="0 0 44 40" fill="currentColor" aria-hidden="true">
+          <path fill-rule="evenodd" d="M1 37v-3h2V17H1l7-7 6 6V9h-2L22 1l10 8h-2v7l6-6 7 7h-2v17h2v3H1Zm15-3h12V23a6 6 0 0 0-12 0ZM6 33h4V23a2 2 0 0 0-4 0Zm28 0h4V23a2 2 0 0 0-4 0ZM19 10a3 3 0 1 0 6 0 3 3 0 1 0-6 0Z"/>
+        </svg>苏大未院公告
+      </a>
+      <nav aria-label="主导航">
+        {% for endpoint, glyph, label in [('index', 'inbox', '公告收件箱'), ('share_history', 'history', '分享历史'), ('settings_page', 'settings', '设置')] %}
+        <a href="{{ url_for(endpoint) }}" {% if request.endpoint == endpoint or (endpoint == 'index' and request.endpoint == 'notice_detail') %}aria-current="page"{% endif %}>{{ icon(glyph) }}{{ label }}</a>
+        {% endfor %}
+      </nav>
+      <div class="nav-tools">
+        <button type="button" class="link theme-toggle" id="themeToggle" aria-label="切换日夜模式">
+          <svg class="icon moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a9 9 0 1 1-11-11 8.5 8.5 0 0 0 11 11Z"/></svg>
+          <svg class="icon sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>
+          <span class="moon">夜间</span><span class="sun">日间</span>
+        </button>
+        <button class="link exit-link" type="button" data-exit>{{ icon('exit') }}退出程序</button>
+      </div>
+    </div>
   </header>
-  <main class="container">{% block content %}{% endblock %}</main>
+  <main class="container page-{{ request.endpoint }}">{% block content %}{% endblock %}</main>
+  <footer class="app-foot">
+    <span>本机运行 · 公告归档在本机</span>
+    <button type="button" id="openShortcuts">键盘快捷键</button>
+  </footer>
+  <dialog id="shortcutDialog" aria-labelledby="shortcutTitle">
+    <form method="dialog" class="dialog-head"><h2 id="shortcutTitle">键盘快捷键</h2><button class="link">关闭</button></form>
+    <dl class="shortcut-list">
+      <div><dt><kbd>/</kbd></dt><dd>聚焦搜索框</dd></div>
+      <div><dt><kbd>Esc</kbd></dt><dd>离开搜索框或关闭弹窗</dd></div>
+      <div><dt><kbd>J</kbd><kbd>K</kbd></dt><dd>在公告列表中下移、上移</dd></div>
+      <div><dt><kbd>Enter</kbd></dt><dd>打开当前公告</dd></div>
+      <div><dt><kbd>T</kbd></dt><dd>切换日夜模式</dd></div>
+      <div><dt><kbd>?</kbd></dt><dd>打开这份说明</dd></div>
+    </dl>
+  </dialog>
+  <button type="button" class="back-to-top" id="backToTop" aria-label="回到顶部" hidden>{{ icon('back') }}</button>
   <section id="exitScreen" class="exit-screen" hidden aria-live="assertive" aria-labelledby="exitTitle">
     <div class="exit-card">
-      <span class="exit-mark" aria-hidden="true">✓</span>
+      {{ icon('exit') }}
       <h1 id="exitTitle">正在退出程序</h1>
       <p id="exitMessage">正在安全停止同步、关闭数据库和本地服务……</p>
       <button id="retryExit" class="secondary" type="button" hidden>重试退出</button>
       <button id="closePageAgain" class="secondary" type="button" hidden>再次尝试关闭页面</button>
     </div>
   </section>
-  <div id="toast" class="toast" hidden></div>
-  <script src="{{ url_for('static', filename='app.js') }}"></script>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script nonce="{{ g.script_nonce }}" src="{{ url_for('static', filename='app.js') }}"></script>
   {% block scripts %}{% endblock %}
 </body>
 </html>

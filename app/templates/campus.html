@@ -1,0 +1,43 @@
+{# 双套色水岸版画。天空与水面在日夜两版之间共用轮廓。 #}
+<svg class="campus" viewBox="0 0 840 206" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1"><stop stop-color="var(--sky)"/><stop offset=".72" stop-color="var(--horizon)"/></linearGradient>
+    <linearGradient id="mist"><stop stop-color="var(--shore)"/><stop offset="1" stop-color="var(--shore)" stop-opacity="0"/></linearGradient>
+    <pattern id="windows" width="15" height="20" patternUnits="userSpaceOnUse"><path fill="var(--lamp)" d="M4 16V8a3 3 0 0 1 6 0v8z"/><path stroke="var(--deep)" d="M7 5v11M4 10h6"/></pattern>
+    <g id="pine"><path d="M0 0l-1-27-11 6 11-10 2-16 1 19 10-7-10 10L3 0z"/><path d="M-15-21q-9-8 0-12-2-7 6-6-3-9 5-10 3-11 9-3 7-1 7 7 10 3 4 10 8 10-3 12-7-1-12 2-8 3-16 0z"/></g>
+    <g id="hall"><path d="M0 0v-40h120V0z" fill="var(--brick)"/><path d="M0-40l15-17h88l19 17 6 2H-6z" fill="var(--deep)"/><path d="M4-37h112V0H4z" fill="url(#windows)"/><path d="M0-39h120M0-19h120" stroke="var(--deep)" stroke-width="3"/><path d="M0-41h120M0-20h120" stroke="var(--lamp)" stroke-width=".9"/></g>
+    <g id="tower">
+      <path fill="var(--brick)" d="M-23 0v-77h6v-25h34v25h6V0z"/>
+      <path fill="var(--deep)" d="M-22-101l9-8L0-138l13 29 9 8zM-25-76h50v4h-50zM-3-135l3-14 3 14z"/>
+      <path stroke="var(--lamp)" fill="none" d="M-19-101H19M-24-76h48M-12-108H12L0-136"/>
+      <circle cy="-89" r="9" fill="var(--lamp)" stroke="var(--deep)" stroke-width="2"/><path d="M0-95v6l5 2" fill="none" stroke="var(--deep)" stroke-width="1.6"/>
+      <path stroke="var(--deep)" stroke-width="4" d="M-18-70V0M18-70V0M-12-66h24"/>
+      <path fill="var(--lamp)" d="M-10-40v-15q4-11 8 0v15zm12 0v-15q4-11 8 0v15z"/>
+      <path fill="var(--deep)" d="M-11 0v-21a11 11 0 0 1 22 0V0zM-22-36h44v3h-44z"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0h840v206H0z"/>
+  <circle cx="412" cy="71" r="39" fill="var(--lamp)"/>
+  <g class="stars twinkle" fill="#ffe8af"><circle cx="244" cy="21" r="1.6"/><circle cx="300" cy="49" r="1"/><circle cx="494" cy="45" r="1.4"/><circle cx="518" cy="18" r="1.2"/><circle cx="750" cy="46" r="1"/><path d="M345 16l1 5 5 1-5 1-1 5-1-5-5-1 5-1zm342 15 1 4 4 1-4 1-1 4-1-4-4-1 4-1z"/></g>
+  <path fill="var(--lamp)" opacity=".5" d="M242 63h75l13-3h41l-10 3h29l-40 2H230zm181 18 37-3h59l-18 2h36l-8 2H420zm211-24 32-2h72l-5 2z"/>
+  <path fill="var(--far)" d="M0 88q83-21 159 7t110 4l60-16 19 5 60 19 96-33 48 13 100-9 56 16 132-29v104H0z"/>
+  <path fill="var(--middle)" d="M0 98q134 29 189 6t133 10l123 10 67-21 151-9 91 10 86-18v75H0z"/>
+  <g fill="var(--middle)">{% for x,scale in [(230,1),(257,1.35),(283,1.1),(470,1.2),(499,1.5),(701,1.8),(724,1.4),(763,1.6)] %}<use href="#pine" transform="translate({{ x }} 146) scale({{ scale }})"/>{% endfor %}</g>
+  <g transform="translate(601 154)"><use href="#hall" x="-115"/><use href="#hall" x="-5"/><use href="#tower"/></g>
+  <path fill="var(--water)" d="M0 153h840v53H0z"/>
+  <path fill="var(--middle)" d="M215 156h565l-20 6-51-1 16 6h-53l36 3-64 3-28 22-24-3 5-5-27-6 12-4-84-5 38-3-67-2 24-4-188 1z"/>
+  <g class="glints" stroke="var(--lamp)" fill="none" stroke-linecap="round">
+    <path d="M312 159h185m-150 4h80m-29 5h49m-95 3h26m10 3h42m-53 6h56m-23 5h12m-50 5h36m-14 6h29M533 164h51m7 1h20m20-1h25m-66 6h16m-8 5h14m-21 6h10m8 6h9m72-9h29"/>
+    <path opacity=".55" d="M312 173h28m-12 9h27m-62 8h70m73-9h44m-39 9h106m93-4h35m-171 11h75m-296 4h113m37-2h18"/>
+  </g>
+  <g fill="var(--deep)"><path d="M0 137h222q72 0 116-16 47-19 88 0 56 21 104 20l-16 15h-74c-21-48-97-48-118 0H0z"/>
+    <path d="M0 144h173l24-15 34 7 15 10 51 2 39 9-70 7 30 6-96 9L0 200zm639 9 42-9h47l30-9h82v71H704l41-11-70-9 36-6-76-5 55-8-40-5z"/>
+    {% for x,scale in [(153,2.2),(198,1.7),(217,1.9),(244,1.5),(268,1.1),(716,1),(748,1.45),(771,2.15),(822,2.7)] %}<use href="#pine" transform="translate({{ x }} 154) scale({{ scale }})"/>{% endfor %}
+    <g class="boat"><path d="M463 180h66l-10 6h-42zm15-1 8-10h21l8 10zm41-4 18-22 1 1-16 22z"/></g>
+    <path d="M781 0h59v51l-17-13-28-6 13-4-35-10-47 1 12-6-30-13z"/>
+  </g>
+  <path fill="none" stroke="var(--deep)" stroke-width="2.5" d="M258 125q37 0 79-14 45-19 90 0 50 18 88 18M302 121v14m20-21v15m18-20v14m19-20v14m21-17v13m21-10v14m20-9v14m21-5v12m20-7v13m19-9v13"/>
+  <path fill="none" stroke="var(--lamp)" stroke-width="1.5" d="M320 155c23-52 99-52 122 0M278 135q31-2 60-14 45-18 89 0 29 12 66 16M484 177h25"/>
+  <g fill="none" stroke="var(--deep)" stroke-width="1.8"><path d="M297 40q8-1 13 6 3-8 12-9m-50 16q7-2 11 4 3-6 9-6m32 10q6-1 9 3 2-5 8-5"/></g>
+  <path fill="url(#mist)" d="M0 0h315v206H0z"/>
+</svg>
