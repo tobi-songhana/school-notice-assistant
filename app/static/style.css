@@ -206,7 +206,13 @@ textarea { resize: vertical; vertical-align: top; }
 .info-grid dt { color: var(--accent); font-size: 13px; font-weight: 600; margin-bottom: 3px; }
 .notice-body { font-size: 16px; line-height: 1.95; overflow-x: auto; }
 .notice-body p + p { margin-top: 1em; }
-.notice-body img { max-width: 100%; height: auto; }
+/* 归档 HTML 可能保留固定像素宽高；仅在正文内约束导入的排版。 */
+.notice-body :is(div, p, table, img) { max-width: 100% !important; }
+.notice-body img { height: auto !important; }
+@media (max-width: 760px) {
+  .notice-body :is(div, p, span, a, th, td) { white-space: normal !important; overflow-wrap: anywhere !important; }
+  .notice-body :is(div, p, table, th, td) { min-width: 0 !important; }
+}
 .notice-body table { border-collapse: collapse; }
 .notice-body :is(th,td) { border: 1px solid var(--line); padding: 6px 10px; }
 .attachments, .detail footer { margin-top: 30px; padding-top: 24px; border-top: 1px solid var(--line); }
@@ -339,6 +345,13 @@ kbd { font: inherit; line-height: 1.5; padding: 0 7px; border: 1px solid var(--c
 .digest h2 { color: var(--accent); font-size: 14px; margin-bottom: 5px; }
 .digest p { line-height: 1.9; white-space: pre-line; }
 [data-theme=night] .warning { background: #453725; color: var(--gold); }
+/* 学校正文常带 Word 粘贴的内联白底和固定字色，旧归档也在显示时覆盖。 */
+[data-theme=night] .notice-body :not(img) {
+  background: transparent !important;
+  color: inherit !important;
+  -webkit-text-fill-color: currentColor !important;
+}
+[data-theme=night] .notice-body a[href] { color: var(--accent) !important; text-decoration: underline; }
 [data-theme=night] .notice-body img { background: #edece0; }
 @media (max-width: 1090px) {
   .campus { right: -100px; }
